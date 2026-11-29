@@ -1,4 +1,4 @@
-"""Capture a single-class YOLO dataset from ViZDoom's built-in scenarios."""
+"""Capture Doom imps, demons, and imp fireballs for YOLO training."""
 
 import argparse
 from collections import Counter
@@ -11,8 +11,10 @@ import vizdoom as vzd
 
 
 SCENARIOS = ("basic", "defend_the_center", "defend_the_line")
-ENEMIES = {"Cacodemon", "DoomImp", "Demon", "Spectre", "ZombieMan", "ShotgunGuy"}
 SPLITS = ("train", "val", "test")
+CLASS_IDS = {"DoomImp": 0, "Demon": 1, "DoomImpBall": 2}
+CLASS_NAMES = {0: "doom_imp", 1: "demon", 2: "fireball"}
+PREVIEW_COLORS = ("lime", "cyan", "orange")
 
 
 def capture_scenario(args, scenario, scenario_index, output, counts):
@@ -52,31 +54,36 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
                 annotations = []
                 for label in state.labels:
                     observed_names[label.object_name] += 1
-                    if label.object_name not in ENEMIES:
+                    class_id = CLASS_IDS.get(label.object_name)
+                    if class_id is None:
                         continue
                     x1, y1 = max(0, label.x), max(0, label.y)
                     x2 = min(width, label.x + label.width)
                     y2 = min(height, label.y + label.height)
                     if x2 <= x1 or y2 <= y1:
                         continue
-                    boxes.append((x1, y1, x2 - 1, y2 - 1))
+                    boxes.append((class_id, (x1, y1, x2 - 1, y2 - 1)))
+                    counts[split, class_id] += 1
                     xywh = ((x1 + x2) / (2 * width), (y1 + y2) / (2 * height),
                             (x2 - x1) / width, (y2 - y1) / height)
-                    annotations.append("0 " + " ".join(f"{value:.6f}" for value in xywh))
+                    annotations.append(f"{class_id} " + " ".join(f"{value:.6f}" for value in xywh))
 
                 stem = f"{scenario}_{episode:05d}_{frame:04d}"
-                image.save(output / "images" / split / f"{stem}.png")
+                image.save(output / "images" / split / f"{stem}.png", compress_level=1)
                 if annotations:
                     label_path = output / "labels" / split / f"{stem}.txt"
                     label_path.write_text("\n".join(annotations) + "\n", encoding="utf-8")
                 counts[split, "images"] += 1
-                counts[split, "boxes"] += len(boxes)
-                if boxes and preview_counts[split] < 3:
+                preview_classes = {class_id for class_id, _ in boxes
+                                   if preview_counts[split, class_id] < 3}
+                if preview_classes:
                     overlay = ImageDraw.Draw(image)
-                    for box in boxes:
-                        overlay.rectangle(box, outline="lime", width=2)
+                    for class_id, box in boxes:
+                        color = PREVIEW_COLORS[class_id]
+                        overlay.rectangle(box, outline=color, width=2)
+                        overlay.text((box[0], max(0, box[1] - 12)), CLASS_NAMES[class_id], fill=color)
                     image.save(output / "previews" / f"{split}_{stem}.png")
-                    preview_counts[split] += 1
+                    preview_counts.update((split, class_id) for class_id in preview_classes)
 
                 game.make_action(rng.choice(actions), args.frame_skip)
     finally:
@@ -86,8 +93,8 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("data/doom"))
-    parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=["basic"])
+    parser.add_argument("--output", type=Path, default=Path("data/doom-three-class"))
+    parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=["defend_the_line"])
     parser.add_argument("--episodes", type=int, default=60, help="Episodes per scenario")
     parser.add_argument("--frames-per-episode", type=int, default=60)
     parser.add_argument("--frame-skip", type=int, default=4)
@@ -110,13 +117,17 @@ def main():
     counts = Counter()
     for scenario in dict.fromkeys(args.scenarios):
         capture_scenario(args, scenario, SCENARIOS.index(scenario), output, counts)
+    missing = []
     for split in SPLITS:
-        print(f"{split}: {counts[split, 'images']} images, {counts[split, 'boxes']} boxes")
-    if any(counts[split, "boxes"] == 0 for split in SPLITS):
-        parser.exit(1, "Every split needs enemy labels. Check observed names and collect more episodes.\n")
+        totals = {name: counts[split, class_id] for class_id, name in CLASS_NAMES.items()}
+        print(f"{split}: {counts[split, 'images']} images, boxes by class: {totals}")
+        missing.extend(f"{split}/{name}" for name, total in totals.items() if total == 0)
+    if missing:
+        parser.exit(1, f"Missing class labels: {', '.join(missing)}. "
+                       "Include defend_the_line and collect more episodes in a new output directory.\n")
 
     dataset = {split: f"images/{split}" for split in SPLITS}
-    dataset["names"] = {0: "enemy"}
+    dataset["names"] = CLASS_NAMES
     (output / "dataset.yaml").write_text(yaml.safe_dump(dataset, sort_keys=False), encoding="utf-8")
     print(f"Dataset: {output / 'dataset.yaml'}")
 

@@ -1,4 +1,4 @@
-"""Detect enemies in one screenshot and print the result as JSON."""
+"""Detect objects in one screenshot and print the result as JSON."""
 
 import argparse
 import json

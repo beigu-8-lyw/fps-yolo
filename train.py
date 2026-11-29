@@ -9,14 +9,14 @@ from ultralytics import YOLO
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=Path("data/doom/dataset.yaml"))
+    parser.add_argument("--data", type=Path, default=Path("data/doom-three-class/dataset.yaml"))
     parser.add_argument("--model", default="yolo26n.pt")
     parser.add_argument("--device", default="0" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch", type=int, default=8)
     parser.add_argument("--imgsz", type=int, default=640)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--name", default="doom", help="Run directory name under runs/")
+    parser.add_argument("--name", default="doom-three-class", help="Run directory name under runs/")
     args = parser.parse_args()
     dataset = args.data.resolve()
     if not dataset.is_file():
@@ -36,6 +36,10 @@ def main():
         project=str(best_path.parent.parent), name="test",
     )
     print(f"Test mAP50: {metrics.box.map50:.3f} | mAP50-95: {metrics.box.map:.3f}")
+    for index, class_id in enumerate(metrics.box.ap_class_index):
+        precision, recall, ap50, ap = metrics.box.class_result(index)
+        print(f"  {metrics.names[int(class_id)]}: precision {precision:.3f} | "
+              f"recall {recall:.3f} | AP50 {ap50:.3f} | AP50-95 {ap:.3f}")
 
 
 if __name__ == "__main__":
