@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+import json
 from pathlib import Path
 import random
 
@@ -10,11 +11,16 @@ import yaml
 import vizdoom as vzd
 
 
-SCENARIOS = ("basic", "defend_the_center", "defend_the_line")
+SCENARIOS = ("basic", "defend_the_center", "defend_the_line", "take_cover")
 SPLITS = ("train", "val", "test")
 CLASS_IDS = {"DoomImp": 0, "Demon": 1, "DoomImpBall": 2}
 CLASS_NAMES = {0: "doom_imp", 1: "demon", 2: "fireball"}
 PREVIEW_COLORS = ("lime", "cyan", "orange")
+RESOLUTIONS = {
+    "640x480": vzd.ScreenResolution.RES_640X480,
+    "800x600": vzd.ScreenResolution.RES_800X600,
+    "1024x768": vzd.ScreenResolution.RES_1024X768,
+}
 
 
 def capture_scenario(args, scenario, scenario_index, output, counts):
@@ -22,14 +28,17 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
     held_out = max(1, args.episodes // 10)
     assignment = ["val", "test"] * held_out
     assignment += ["train"] * (args.episodes - len(assignment))
-    rng.shuffle(assignment)
+    if args.test_only:
+        assignment = ["test"] * args.episodes
+    else:
+        rng.shuffle(assignment)
     preview_counts = Counter()
     observed_names = Counter()
 
     game = vzd.DoomGame()
     game.load_config(str(Path(vzd.scenarios_path) / f"{scenario}.cfg"))
     game.set_window_visible(False)
-    game.set_screen_resolution(vzd.ScreenResolution.RES_640X480)
+    game.set_screen_resolution(RESOLUTIONS[args.resolution])
     game.set_screen_format(vzd.ScreenFormat.RGB24)
     game.set_labels_buffer_enabled(True)
     game.set_seed(args.seed + scenario_index)
@@ -44,6 +53,8 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
 
         for episode, split in enumerate(assignment):
             game.new_episode()
+            episode_stem = f"{scenario}_{episode:05d}"
+            sequence = []
             for frame in range(args.frames_per_episode):
                 if game.is_episode_finished():
                     break
@@ -52,6 +63,7 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
                 width, height = image.size
                 boxes = []
                 annotations = []
+                fireball_ids = {}
                 for label in state.labels:
                     observed_names[label.object_name] += 1
                     class_id = CLASS_IDS.get(label.object_name)
@@ -66,9 +78,12 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
                     counts[split, class_id] += 1
                     xywh = ((x1 + x2) / (2 * width), (y1 + y2) / (2 * height),
                             (x2 - x1) / width, (y2 - y1) / height)
+                    if class_id == CLASS_IDS["DoomImpBall"]:
+                        fireball_ids[len(annotations)] = label.object_id
                     annotations.append(f"{class_id} " + " ".join(f"{value:.6f}" for value in xywh))
 
-                stem = f"{scenario}_{episode:05d}_{frame:04d}"
+                stem = f"{episode_stem}_{frame:04d}"
+                sequence.append({"frame": stem, "tic": state.tic, "fireball_ids": fireball_ids})
                 image.save(output / "images" / split / f"{stem}.png", compress_level=1)
                 if annotations:
                     label_path = output / "labels" / split / f"{stem}.txt"
@@ -86,6 +101,8 @@ def capture_scenario(args, scenario, scenario_index, output, counts):
                     preview_counts.update((split, class_id) for class_id in preview_classes)
 
                 game.make_action(rng.choice(actions), args.frame_skip)
+            track_file = output / "tracks" / split / f"{episode_stem}.json"
+            track_file.write_text(json.dumps(sequence), encoding="utf-8")
     finally:
         game.close()
     print(f"{scenario}: observed labels {dict(observed_names)}")
@@ -98,10 +115,13 @@ def main():
     parser.add_argument("--episodes", type=int, default=60, help="Episodes per scenario")
     parser.add_argument("--frames-per-episode", type=int, default=60)
     parser.add_argument("--frame-skip", type=int, default=4)
+    parser.add_argument("--resolution", choices=RESOLUTIONS, default="640x480")
+    parser.add_argument("--test-only", action="store_true", help="Put all episodes in a separate test set")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
-    if args.episodes < 3 or args.frames_per_episode < 1 or args.frame_skip < 1:
-        parser.error("Use at least 3 episodes and positive frame counts and frame skip.")
+    minimum_episodes = 1 if args.test_only else 3
+    if args.episodes < minimum_episodes or args.frames_per_episode < 1 or args.frame_skip < 1:
+        parser.error(f"Use at least {minimum_episodes} episodes and positive frame counts and frame skip.")
     if not 0 <= args.seed <= 2**32 - len(SCENARIOS):
         parser.error("Seed must fit in ViZDoom's unsigned range after adding scenario IDs.")
 
@@ -109,24 +129,29 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         parser.error(f"Choose an empty output directory to avoid mixing datasets: {output}")
-    for split in SPLITS:
+    splits = ("test",) if args.test_only else SPLITS
+    for split in splits:
         (output / "images" / split).mkdir(parents=True)
         (output / "labels" / split).mkdir(parents=True)
+        (output / "tracks" / split).mkdir(parents=True)
     (output / "previews").mkdir()
 
     counts = Counter()
     for scenario in dict.fromkeys(args.scenarios):
         capture_scenario(args, scenario, SCENARIOS.index(scenario), output, counts)
     missing = []
-    for split in SPLITS:
+    for split in splits:
         totals = {name: counts[split, class_id] for class_id, name in CLASS_NAMES.items()}
         print(f"{split}: {counts[split, 'images']} images, boxes by class: {totals}")
-        missing.extend(f"{split}/{name}" for name, total in totals.items() if total == 0)
+        if counts[split, "images"] == 0:
+            parser.exit(1, f"No frames collected for {split}.\n")
+        if not args.test_only:
+            missing.extend(f"{split}/{name}" for name, total in totals.items() if total == 0)
     if missing:
         parser.exit(1, f"Missing class labels: {', '.join(missing)}. "
                        "Include defend_the_line and collect more episodes in a new output directory.\n")
 
-    dataset = {split: f"images/{split}" for split in SPLITS}
+    dataset = {split: f"images/{split}" for split in splits}
     dataset["names"] = CLASS_NAMES
     (output / "dataset.yaml").write_text(yaml.safe_dump(dataset, sort_keys=False), encoding="utf-8")
     print(f"Dataset: {output / 'dataset.yaml'}")
