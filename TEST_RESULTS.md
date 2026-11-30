@@ -152,7 +152,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 权重文件 | `runs/doom-three-class-hires-960/weights/best.pt` |
+| 权重文件 | `runs/doom-three-class-hires-960/weights/best.pt`（已提交到仓库） |
 | 训练数据 | `data/doom-three-class-hires`（1024×768 采集） |
 | 推理输入尺寸 | **960**（必须与训练尺寸一致，640 会损失精度） |
 | 推荐置信度 | 0.25（敌人类与火球统一）；火球召回敏感时可设 `fireball=0.20` |
@@ -248,4 +248,4 @@ python evaluate.py --weights runs/doom-three-class-hires-960/weights/best.pt --d
 | 流水线日志 | `runs/experiments/status.log`、`runs/experiments/logs/` |
 | 数据集 | `data/doom-three-class-v2/`、`data/doom-three-class-dense/`、`data/doom-three-class-hires/`、`data/doom-take-cover-holdout/` |
 
-数据集、运行目录与权重由 `.gitignore` 排除，保存在训练机器本地；交付时可打包 `best.pt`、`predict.py` 和一张样例截图。
+数据集与其余运行产物由 `.gitignore` 排除，保存在训练机器本地；推荐的交付权重 `runs/doom-three-class-hires-960/weights/best.pt` 已作为例外提交到仓库。交付时可将该权重、`predict.py` 和一张样例截图打包。
