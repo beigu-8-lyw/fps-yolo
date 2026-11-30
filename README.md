@@ -154,4 +154,4 @@ python predict.py --weights runs/doom-three-class/weights/best.pt --image sample
 
 JSON 中的 `class` 来自权重文件。边界框使用相对原图归一化的中心坐标和宽高。`horizontal_offset` 为负时表示目标在画面左侧，为正时表示在右侧。没有检测时返回 `"detections": []`。
 
-交付时可打包 `best.pt`、`predict.py` 和一张样例截图。数据集、运行目录和权重由 `.gitignore` 排除，保存在训练机器上。
+交付时可打包 `best.pt`、`predict.py` 和一张样例截图。数据集与其余运行产物由 `.gitignore` 排除；推荐的交付权重 `runs/doom-three-class-hires-960/weights/best.pt` 已单独提交到仓库，推理时使用 `--imgsz 960`。
